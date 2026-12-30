@@ -428,7 +428,7 @@ export function TransactionHistory({
       </div>
 
       {/* Transactions List */}
-      <div className="mt-5 space-y-2.5">
+      <div className="mt-5 max-h-[60vh] sm:max-h-[540px] overflow-y-auto overscroll-contain pr-1.5 space-y-2.5 print:max-h-none print:overflow-visible">
         {filteredTransactions.length === 0 ? (
           <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/20 py-16 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-zinc-900 text-zinc-400 dark:text-zinc-500 mb-3">

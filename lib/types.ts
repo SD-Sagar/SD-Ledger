@@ -63,6 +63,7 @@ export interface NotePaymentRecord {
   account_id?: string | null;
   account_name?: string | null;
   notes?: string | null;
+  kind?: 'payment' | 'write_off';
   created_at: string;
 }
 
@@ -80,6 +81,9 @@ export interface FinancialNote {
   card_color: NoteColor;
   is_pinned: boolean;
   is_resolved: boolean;
+  is_written_off?: boolean;
+  written_off_amount?: number | null;
+  written_off_reason?: string | null;
   resolved_at?: string | null;
   resolved_transaction_id?: string | null;
   linked_transaction_id?: string | null; // Transaction ID created upon initial lending/borrowing

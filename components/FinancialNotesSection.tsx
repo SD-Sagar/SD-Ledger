@@ -6,6 +6,12 @@ import { FinancialNote, SavedContact } from '../lib/types';
 import { formatINR, getTodayKolkata } from '../lib/utils/formatters';
 import { RESOLVED_NOTES_RETENTION_DAYS } from '../lib/constants';
 import { getSavedContacts, seedContactsFromNotes } from '../lib/utils/contacts';
+import {
+  isWrittenOffNote,
+  getWrittenOffAmount,
+  getTotalPaidAmount,
+  getRealPaymentHistory,
+} from '../lib/utils/notes';
 import { AddEditNoteModal } from './AddEditNoteModal';
 import { SettleNoteModal } from './SettleNoteModal';
 import { FinancialCalendar } from './FinancialCalendar';
@@ -32,6 +38,7 @@ import {
   Clock,
   BookUser,
   QrCode,
+  FileX2,
 } from 'lucide-react';
 
 type FilterTab = 'active' | 'THEY_OWE_ME' | 'I_OWE_THEM' | 'REMINDER' | 'resolved';
@@ -127,7 +134,7 @@ export function FinancialNotesSection() {
     notes.forEach((n) => {
       if (n.is_resolved) {
         const resolvedTime = new Date(n.resolved_at || n.updated_at || n.created_at || 0).getTime();
-        if (resolvedTime >= fiveDaysAgoMs) {
+        if (isWrittenOffNote(n) || resolvedTime >= fiveDaysAgoMs) {
           resolvedCount++;
         }
       } else {
@@ -155,8 +162,8 @@ export function FinancialNotesSection() {
   const filteredNotes = useMemo(() => {
     return notes
       .filter((n) => {
-        // 5-Day hard filter for resolved notes
-        if (n.is_resolved) {
+        // 5-Day hard filter for normally settled notes (written-off notes stay until manual delete)
+        if (n.is_resolved && !isWrittenOffNote(n)) {
           const resolvedTime = new Date(n.resolved_at || n.updated_at || n.created_at || 0).getTime();
           if (resolvedTime < fiveDaysAgoMs) return false;
         }
@@ -455,7 +462,7 @@ export function FinancialNotesSection() {
         <div className="flex items-center gap-2.5 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-900 dark:text-amber-200">
           <Sparkles className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>
-            <strong>5-Day Retention Policy:</strong> Settled notes are automatically removed after 5 days to optimize cloud storage. Active dues and reminders stay indefinitely.
+            <strong>5-Day Retention Policy:</strong> Settled notes are automatically removed after 5 days to optimize cloud storage. Written-off notes stay until manually deleted so you can reopen them anytime. Active dues and reminders stay indefinitely.
           </span>
         </div>
       )}
@@ -588,19 +595,35 @@ export function FinancialNotesSection() {
                         )}
                       </div>
 
-                      {/* Partial Payments Progress Badge */}
-                      {note.payment_history && note.payment_history.length > 0 && (
-                        <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-md">
-                            <Sparkles className="w-3 h-3" />
-                            {formatINR(note.payment_history.reduce((s, p) => s + p.amount, 0))} paid
-                            {note.original_amount ? ` of ${formatINR(note.original_amount)}` : ''}
-                          </span>
-                          <span className="text-[10px] text-zinc-400 font-mono">
-                            ({note.payment_history.length} {note.payment_history.length === 1 ? 'part' : 'parts'})
-                          </span>
-                        </div>
-                      )}
+                      {/* Partial Payments & Write-Off Badges */}
+                      {(() => {
+                        const realPayments = getRealPaymentHistory(note);
+                        const totalPaid = getTotalPaidAmount(note);
+                        const writtenOffAmt = getWrittenOffAmount(note);
+                        if (realPayments.length === 0 && writtenOffAmt <= 0) return null;
+                        return (
+                          <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                            {realPayments.length > 0 && (
+                              <>
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-md">
+                                  <Sparkles className="w-3 h-3" />
+                                  {formatINR(totalPaid)} paid
+                                  {note.original_amount ? ` of ${formatINR(note.original_amount)}` : ''}
+                                </span>
+                                <span className="text-[10px] text-zinc-400 font-mono">
+                                  ({realPayments.length} {realPayments.length === 1 ? 'part' : 'parts'})
+                                </span>
+                              </>
+                            )}
+                            {writtenOffAmt > 0 && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 px-2 py-0.5 rounded-md">
+                                <FileX2 className="w-3 h-3" />
+                                {formatINR(writtenOffAmt)} written off
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 
@@ -645,15 +668,25 @@ export function FinancialNotesSection() {
                       </span>
                     )}
 
-                    {/* Resolved status timestamp & 5-day expiration badge */}
+                    {/* Resolved status timestamp & retention badge */}
                     {note.is_resolved && (
-                      <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-semibold">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Settled</span>
-                        <span className="text-[10px] font-normal text-zinc-500 dark:text-zinc-400 font-mono">
-                          (clears in {getRemainingDays(note.resolved_at, note.updated_at)}d)
+                      isWrittenOffNote(note) ? (
+                        <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-400 font-semibold">
+                          <FileX2 className="w-3 h-3" />
+                          <span>Written Off</span>
+                          <span className="text-[10px] font-normal text-zinc-500 dark:text-zinc-400">
+                            (manual delete)
+                          </span>
                         </span>
-                      </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-semibold">
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Settled</span>
+                          <span className="text-[10px] font-normal text-zinc-500 dark:text-zinc-400 font-mono">
+                            (clears in {getRemainingDays(note.resolved_at, note.updated_at)}d)
+                          </span>
+                        </span>
+                      )
                     )}
                   </div>
 

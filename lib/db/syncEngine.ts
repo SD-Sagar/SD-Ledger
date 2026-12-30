@@ -36,6 +36,7 @@ import {
   TRANSACTION_HISTORY_MONTHS_LIMIT,
 } from '../constants';
 import { getSixMonthsAgoKolkata } from '../utils/formatters';
+import { isWrittenOffNote } from '../utils/notes';
 
 let isSyncInProgress = false;
 
@@ -537,7 +538,7 @@ export async function processSync(
 
           const isResolved = Boolean(n.is_resolved);
           const resolvedTime = new Date(n.resolved_at || n.updated_at || n.created_at || 0).getTime();
-          const isExpired = isResolved && resolvedTime < fiveDaysAgoMs;
+          const isExpired = isResolved && !isWrittenOffNote(n as FinancialNote) && resolvedTime < fiveDaysAgoMs;
 
           if (isExpired) {
             // Auto-clean resolved notes older than 5 days from Supabase and IndexedDB
@@ -582,7 +583,7 @@ export async function processSync(
 
         const isResolved = Boolean(n.is_resolved);
         const resolvedTime = new Date(n.resolved_at || n.updated_at || n.created_at || 0).getTime();
-        const isExpired = isResolved && resolvedTime < fiveDaysAgoMs;
+        const isExpired = isResolved && !isWrittenOffNote(n) && resolvedTime < fiveDaysAgoMs;
 
         if (isExpired) {
           await idbHardDeleteNote(n.id);

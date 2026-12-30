@@ -5,6 +5,7 @@ import { useLedger } from '../context/LedgerContext';
 import { FinancialNote } from '../lib/types';
 import { getTodayKolkata, formatINR, formatDisplayDate } from '../lib/utils/formatters';
 import { EXPENSE_CATEGORIES, INCOME_SOURCES } from '../lib/constants';
+import { getTotalPaidAmount } from '../lib/utils/notes';
 import {
   X,
   CheckCircle2,
@@ -16,6 +17,7 @@ import {
   Receipt,
   Layers,
   History,
+  FileX2,
 } from 'lucide-react';
 
 interface SettleNoteModalProps {
@@ -27,7 +29,7 @@ interface SettleNoteModalProps {
 export function SettleNoteModal({ isOpen, onClose, note }: SettleNoteModalProps) {
   const { accounts, summary, transactions, resolveNote } = useLedger();
 
-  const [settleMode, setSettleMode] = useState<'full' | 'partial'>('full');
+  const [settleMode, setSettleMode] = useState<'full' | 'partial' | 'write_off'>('full');
   const [settleAmount, setSettleAmount] = useState<string>('');
   const [paymentNotes, setPaymentNotes] = useState<string>('');
   const [convertToTransaction, setConvertToTransaction] = useState(true);
@@ -77,23 +79,33 @@ export function SettleNoteModal({ isOpen, onClose, note }: SettleNoteModalProps)
   const currentDue = note.amount != null && note.amount > 0 ? note.amount : 0;
   const hasAmount = currentDue > 0;
   const isKhata = note.type === 'THEY_OWE_ME' || note.type === 'I_OWE_THEM';
+  const canWriteOff = hasAmount && note.type === 'THEY_OWE_ME';
+  const isWriteOffMode = settleMode === 'write_off' && canWriteOff;
 
-  const numericSettle = parseFloat(settleAmount) || 0;
+  const numericSettle = Math.max(0, Math.min(parseFloat(settleAmount) || 0, currentDue));
   const remainingAfterPayment = Math.max(0, Math.round((currentDue - numericSettle) * 100) / 100);
-  const willBeFullySettled = settleMode === 'full' || numericSettle >= currentDue;
+  const willBeFullySettled = isWriteOffMode || settleMode === 'full' || numericSettle >= currentDue;
+  const shouldShowLedgerToggle =
+    hasAmount && isKhata && accounts.length > 0 && (!isWriteOffMode || numericSettle > 0);
 
   const handleSettle = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    const amountToSettle = settleMode === 'full' ? currentDue : numericSettle;
+    const amountToSettle =
+      settleMode === 'full' ? currentDue : isWriteOffMode ? numericSettle : numericSettle;
 
-    if (hasAmount && amountToSettle <= 0) {
+    if (hasAmount && !isWriteOffMode && amountToSettle <= 0) {
       setError('Please specify a settlement amount greater than 0.');
       return;
     }
 
-    if (convertToTransaction && hasAmount && isKhata && !selectedAccountId) {
+    if (isWriteOffMode && amountToSettle >= currentDue) {
+      setError('Amount received equals the full due. Use Full settlement instead.');
+      return;
+    }
+
+    if (convertToTransaction && hasAmount && isKhata && amountToSettle > 0 && !selectedAccountId) {
       setError('Please select an account for recording the settlement transaction.');
       return;
     }
@@ -101,12 +113,14 @@ export function SettleNoteModal({ isOpen, onClose, note }: SettleNoteModalProps)
     setIsSubmitting(true);
     try {
       const res = await resolveNote(note.id, {
-        convertToTransaction: convertToTransaction && hasAmount && isKhata,
-        accountId: selectedAccountId || undefined,
+        convertToTransaction: convertToTransaction && hasAmount && isKhata && amountToSettle > 0,
+        accountId: amountToSettle > 0 ? selectedAccountId || undefined : undefined,
         transactionDate: settleDate,
         settleAmount: hasAmount ? amountToSettle : undefined,
         paymentNotes: paymentNotes.trim() || undefined,
         category: settleCategory,
+        writeOffRemaining: isWriteOffMode,
+        writeOffReason: isWriteOffMode ? paymentNotes.trim() || undefined : undefined,
       });
 
       if (!res.success) {
@@ -224,10 +238,7 @@ export function SettleNoteModal({ isOpen, onClose, note }: SettleNoteModalProps)
                   Past Partial Payments ({note.payment_history.length})
                 </span>
                 <span className="font-mono text-emerald-600 dark:text-emerald-400">
-                  {formatINR(
-                    note.payment_history.reduce((sum, p) => sum + p.amount, 0)
-                  )}{' '}
-                  already paid
+                  {formatINR(getTotalPaidAmount(note))} already paid
                 </span>
               </div>
               <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
@@ -237,13 +248,25 @@ export function SettleNoteModal({ isOpen, onClose, note }: SettleNoteModalProps)
                     className="flex items-center justify-between p-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-100 dark:border-zinc-800/60 text-xs"
                   >
                     <div>
-                      <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                      <span
+                        className={`font-semibold ${
+                          record.kind === 'write_off'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-zinc-900 dark:text-zinc-100'
+                        }`}
+                      >
                         {formatINR(record.amount)}
                       </span>
-                      {record.account_name && (
-                        <span className="text-zinc-400 text-[11px] ml-1.5">
-                          via {record.account_name}
+                      {record.kind === 'write_off' ? (
+                        <span className="text-amber-600 dark:text-amber-400 text-[10px] font-semibold ml-1.5">
+                          written off
                         </span>
+                      ) : (
+                        record.account_name && (
+                          <span className="text-zinc-400 text-[11px] ml-1.5">
+                            via {record.account_name}
+                          </span>
+                        )
                       )}
                       {record.notes && (
                         <p className="text-[10px] text-zinc-500 italic mt-0.5">
@@ -260,46 +283,145 @@ export function SettleNoteModal({ isOpen, onClose, note }: SettleNoteModalProps)
             </div>
           )}
 
-          {/* Settlement Mode Selection: Full vs Partial */}
+          {/* Settlement Mode Selection: Full vs Partial (plus Write Off for They Owe Me) */}
           {hasAmount && isKhata && (
             <div className="space-y-3 pt-1">
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
                   Settlement Method
                 </label>
-                <div className="grid grid-cols-2 gap-2 p-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl">
+                <div
+                  className={`grid ${
+                    canWriteOff ? 'grid-cols-3' : 'grid-cols-2'
+                  } gap-1.5 p-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl`}
+                >
                   <button
                     type="button"
                     onClick={() => {
                       setSettleMode('full');
                       setSettleAmount(String(currentDue));
                     }}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${settleMode === 'full'
+                    className={`py-2 px-2 sm:px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      settleMode === 'full'
                         ? 'bg-white dark:bg-zinc-800 text-emerald-600 dark:text-emerald-400 shadow-sm'
                         : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                      }`}
+                    }`}
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Full Settlement ({formatINR(currentDue)})</span>
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span className={canWriteOff ? 'sm:hidden' : 'hidden'}>Full</span>
+                    <span className={canWriteOff ? 'hidden sm:inline' : ''}>
+                      {canWriteOff ? 'Full' : `Full Settlement (${formatINR(currentDue)})`}
+                    </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       setSettleMode('partial');
-                      if (!settleAmount || Number(settleAmount) === currentDue) {
+                      if (!settleAmount || Number(settleAmount) === currentDue || Number(settleAmount) === 0) {
                         setSettleAmount(String(Math.round((currentDue / 2) * 100) / 100));
                       }
                     }}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${settleMode === 'partial'
+                    className={`py-2 px-2 sm:px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      settleMode === 'partial'
                         ? 'bg-white dark:bg-zinc-800 text-emerald-600 dark:text-emerald-400 shadow-sm'
                         : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                      }`}
+                    }`}
                   >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>Partial Repayment</span>
+                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    <span>{canWriteOff ? 'Partial' : 'Partial Repayment'}</span>
                   </button>
+                  {canWriteOff && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettleMode('write_off');
+                        if (!settleAmount || Number(settleAmount) >= currentDue) {
+                          setSettleAmount('0');
+                        }
+                      }}
+                      className={`py-2 px-2 sm:px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                        settleMode === 'write_off'
+                          ? 'bg-white dark:bg-zinc-800 text-amber-600 dark:text-amber-400 shadow-sm'
+                          : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <FileX2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Write Off</span>
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {/* Write Off Unrecoverable Balance Box */}
+              {isWriteOffMode && (
+                <div className="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 space-y-2.5 animate-in fade-in duration-150">
+                  <div className="flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
+                    <FileX2 className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <span>
+                      Close this note if the remaining balance will not be paid back. Only the amount actually received enters your ledger.
+                    </span>
+                  </div>
+
+                  <label className="block text-xs font-bold text-zinc-900 dark:text-white">
+                    Amount Actually Received Now (₹)
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-zinc-400 dark:text-zinc-500 font-semibold">
+                      ₹
+                    </span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max={Math.max(0, currentDue - 0.01)}
+                      value={settleAmount}
+                      onChange={(e) => setSettleAmount(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full rounded-xl border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-zinc-900 py-2.5 pl-8 pr-3.5 text-base font-mono font-bold text-zinc-900 dark:text-white focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                  </div>
+
+                  {/* Quick pills */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setSettleAmount('0')}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg text-zinc-700 dark:text-zinc-300 hover:border-amber-500 hover:text-amber-600 dark:hover:text-amber-400 transition-colors cursor-pointer"
+                    >
+                      ₹0 (None)
+                    </button>
+                    {[0.25, 0.5, 0.75].map((pct) => {
+                      const quickVal = Math.round(currentDue * pct);
+                      if (quickVal >= currentDue) return null;
+                      return (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => setSettleAmount(String(quickVal))}
+                          className="px-2.5 py-1 text-[11px] font-semibold bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg text-zinc-700 dark:text-zinc-300 hover:border-amber-500 hover:text-amber-600 dark:hover:text-amber-400 transition-colors cursor-pointer"
+                        >
+                          {pct * 100}% (₹{quickVal})
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Impact preview */}
+                  <div className="space-y-1.5 pt-2 border-t border-amber-200/60 dark:border-amber-900/40 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-600 dark:text-zinc-400">
+                        Amount to Write Off:
+                      </span>
+                      <span className="font-bold font-mono text-amber-700 dark:text-amber-400">
+                        {formatINR(remainingAfterPayment)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                      Not added to transactions, charts, or monthly reports. This note stays in <strong>Settled</strong> until you manually delete it, and can be reopened anytime.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {/* Partial Payment Amount Input & Quick Helpers */}
               {settleMode === 'partial' && (
@@ -379,13 +501,17 @@ export function SettleNoteModal({ isOpen, onClose, note }: SettleNoteModalProps)
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center gap-1">
                   <Receipt className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>Payment Remark / Note (Optional)</span>
+                  <span>{isWriteOffMode ? 'Reason / Note (Optional)' : 'Payment Remark / Note (Optional)'}</span>
                 </label>
                 <input
                   type="text"
                   value={paymentNotes}
                   onChange={(e) => setPaymentNotes(e.target.value)}
-                  placeholder="e.g. Paid in cash, GPay installment 1, Google Pay UTR..."
+                  placeholder={
+                    isWriteOffMode
+                      ? 'e.g. Waived remaining amount, unrecoverable...'
+                      : 'e.g. Paid in cash, GPay installment 1, Google Pay UTR...'
+                  }
                   className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3.5 py-2 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                 />
               </div>
@@ -393,7 +519,7 @@ export function SettleNoteModal({ isOpen, onClose, note }: SettleNoteModalProps)
           )}
 
           {/* Auto convert to ledger transaction toggle */}
-          {hasAmount && isKhata && accounts.length > 0 ? (
+          {shouldShowLedgerToggle ? (
             <div className="space-y-3.5 pt-1">
               <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/40">
                 <label className="flex items-start gap-2.5 cursor-pointer select-none">
@@ -504,6 +630,10 @@ export function SettleNoteModal({ isOpen, onClose, note }: SettleNoteModalProps)
                 </div>
               )}
             </div>
+          ) : isWriteOffMode ? (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              No bank ledger transaction will be created since ₹0 was received. This note will stay in the Settled tab until you manually delete it.
+            </p>
           ) : (
             <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
               This note will be marked as resolved and moved to the settled tab. You can reopen it at any time.
@@ -522,16 +652,28 @@ export function SettleNoteModal({ isOpen, onClose, note }: SettleNoteModalProps)
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || (hasAmount && settleMode === 'partial' && numericSettle <= 0)}
-              className="flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-xs font-semibold text-white shadow-md shadow-emerald-600/20 transition-all disabled:opacity-50"
+              disabled={
+                isSubmitting ||
+                (hasAmount && settleMode === 'partial' && numericSettle <= 0) ||
+                (isWriteOffMode && numericSettle >= currentDue)
+              }
+              className={`flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-semibold text-white shadow-md transition-all disabled:opacity-50 cursor-pointer ${
+                isWriteOffMode
+                  ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/20'
+                  : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
+              }`}
             >
-              <CheckCircle2 className="w-4 h-4" />
+              {isWriteOffMode ? <FileX2 className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
               <span>
                 {isSubmitting
                   ? 'Saving...'
-                  : willBeFullySettled
-                    ? 'Confirm & Settle Full'
-                    : `Record Partial Payment (${formatINR(numericSettle)})`}
+                  : isWriteOffMode
+                    ? numericSettle > 0
+                      ? `Receive ${formatINR(numericSettle)} & Write Off`
+                      : 'Close & Write Off'
+                    : willBeFullySettled
+                      ? 'Confirm & Settle Full'
+                      : `Record Partial Payment (${formatINR(numericSettle)})`}
               </span>
             </button>
           </div>

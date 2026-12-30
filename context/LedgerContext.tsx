@@ -67,6 +67,7 @@ import {
   TRANSACTION_HISTORY_MONTHS_LIMIT,
 } from '../lib/constants';
 import { getStoredUpiSettings, saveStoredUpiSettings } from '../lib/utils/upi';
+import { isWrittenOffNote, getWrittenOffAmount } from '../lib/utils/notes';
 import {
   pushContactsToSupabase,
   pullContactsFromSupabase,
@@ -200,6 +201,8 @@ interface LedgerContextType {
       settleAmount?: number;
       paymentNotes?: string;
       category?: string;
+      writeOffRemaining?: boolean;
+      writeOffReason?: string;
     }
   ) => Promise<{ success: boolean; isFullySettled?: boolean; transactionId?: string; error?: string }>;
 
@@ -253,6 +256,9 @@ async function safeSyncNoteToSupabase(
       if (note.phone_number !== undefined) base.phone_number = note.phone_number;
       if (note.linked_transaction_id !== undefined) base.linked_transaction_id = note.linked_transaction_id;
       if (note.is_deleted !== undefined) base.is_deleted = note.is_deleted;
+      if (note.is_written_off !== undefined) base.is_written_off = note.is_written_off;
+      if (note.written_off_amount !== undefined) base.written_off_amount = note.written_off_amount;
+      if (note.written_off_reason !== undefined) base.written_off_reason = note.written_off_reason;
     }
 
     return base;
@@ -276,6 +282,9 @@ async function safeSyncNoteToSupabase(
       msg.includes('phone_number') ||
       msg.includes('linked_transaction_id') ||
       msg.includes('is_deleted') ||
+      msg.includes('is_written_off') ||
+      msg.includes('written_off_amount') ||
+      msg.includes('written_off_reason') ||
       error.code === 'PGRST204'
     ) {
       const basePayload = toPayload(false);
@@ -461,7 +470,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
               const isResolved = Boolean(rn.is_resolved);
               const resolvedTime = new Date(rn.resolved_at || rn.updated_at || rn.created_at || 0).getTime();
-              const isExpired = isResolved && resolvedTime < fiveDaysAgoMs;
+              const isExpired = isResolved && !isWrittenOffNote(rn) && resolvedTime < fiveDaysAgoMs;
 
               if (isExpired) {
                 await supabase.from('financial_notes').delete().eq('id', rn.id);
@@ -481,7 +490,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
             const isResolved = Boolean(ln.is_resolved);
             const resolvedTime = new Date(ln.resolved_at || ln.updated_at || ln.created_at || 0).getTime();
-            const isExpired = isResolved && resolvedTime < fiveDaysAgoMs;
+            const isExpired = isResolved && !isWrittenOffNote(ln) && resolvedTime < fiveDaysAgoMs;
 
             if (isExpired) {
               await idbHardDeleteNote(ln.id);
@@ -743,7 +752,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
                   .filter((n) => {
                     const isResolved = Boolean(n.is_resolved);
                     const resolvedTime = new Date(n.resolved_at || n.updated_at || n.created_at || 0).getTime();
-                    return !(isResolved && resolvedTime < fiveDaysAgoMs);
+                    return !(isResolved && !isWrittenOffNote(n) && resolvedTime < fiveDaysAgoMs);
                   })
                   .map((n: FinancialNote) => ({
                     ...n,
@@ -818,7 +827,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       for (const note of userNotes) {
         const isResolved = Boolean(note.is_resolved);
         const resolvedTime = new Date(note.resolved_at || note.updated_at || note.created_at || 0).getTime();
-        if (isResolved && resolvedTime < fiveDaysAgoMs) {
+        if (isResolved && !isWrittenOffNote(note) && resolvedTime < fiveDaysAgoMs) {
           await idbHardDeleteNote(note.id);
         } else {
           cleanNotes.push(note);
@@ -2632,7 +2641,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     return { success: true };
   };
 
-  // Resolve and Settle Note (Supports Full Settlement & Partial Settlements with Payment History)
+  // Resolve and Settle Note (Supports Full Settlement, Partial Settlements, and Write Off)
   const resolveNote = async (
     noteId: string,
     options?: {
@@ -2642,6 +2651,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       settleAmount?: number;
       paymentNotes?: string;
       category?: string;
+      writeOffRemaining?: boolean;
+      writeOffReason?: string;
     }
   ): Promise<{ success: boolean; isFullySettled?: boolean; transactionId?: string; error?: string }> => {
     if (!userId) return { success: false, error: 'User is not logged in.' };
@@ -2652,18 +2663,27 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     const txDate = options?.transactionDate || getTodayKolkata();
 
     const currentDue = target.amount != null ? target.amount : 0;
+    const isWriteOff = Boolean(options?.writeOffRemaining);
     const requestedSettleAmount =
       options?.settleAmount != null
         ? Math.round(Number(options.settleAmount) * 100) / 100
-        : currentDue;
-    const effectiveSettleAmount = Math.min(requestedSettleAmount, currentDue);
+        : isWriteOff
+          ? 0
+          : currentDue;
+    const effectiveSettleAmount = Math.max(0, Math.min(requestedSettleAmount, currentDue));
 
-    if (currentDue > 0 && effectiveSettleAmount <= 0) {
+    if (!isWriteOff && currentDue > 0 && effectiveSettleAmount <= 0) {
       return { success: false, error: 'Settlement payment amount must be greater than zero.' };
     }
 
-    const isFullySettled = currentDue <= 0 || effectiveSettleAmount >= currentDue;
-    const remainingBalance = Math.max(0, Math.round((currentDue - effectiveSettleAmount) * 100) / 100);
+    const writtenOffAmount = isWriteOff
+      ? Math.max(0, Math.round((currentDue - effectiveSettleAmount) * 100) / 100)
+      : 0;
+    const isFullySettled = isWriteOff || currentDue <= 0 || effectiveSettleAmount >= currentDue;
+    const remainingBalance = isWriteOff
+      ? 0
+      : Math.max(0, Math.round((currentDue - effectiveSettleAmount) * 100) / 100);
+    const cleanWriteOffReason = options?.writeOffReason?.trim() || options?.paymentNotes?.trim() || null;
 
     let createdTxId: string | null = null;
     let targetAccountName: string | null = null;
@@ -2681,7 +2701,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           toAccountId: options.accountId,
           category: options?.category || 'Debt Recovery / Khata',
           date: txDate,
-          description: `${isFullySettled ? 'Settled note' : 'Partial payment'}: ${target.title}${options?.paymentNotes ? ` (${options.paymentNotes})` : ''}`,
+          description: `${
+            isWriteOff
+              ? 'Partial recovery (rest written off)'
+              : isFullySettled
+                ? 'Settled note'
+                : 'Partial payment'
+          }: ${target.title}${options?.paymentNotes ? ` (${options.paymentNotes})` : ''}`,
         });
         if (!res.success) {
           return { success: false, error: res.error || 'Failed to record income.' };
@@ -2701,16 +2727,29 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    // Append to payment history
+    // Append to payment history (distinguishing real payments from write-offs)
     const paymentRecords: NotePaymentRecord[] = [...(target.payment_history || [])];
     if (effectiveSettleAmount > 0) {
       paymentRecords.push({
         id: generateUUID(),
         amount: effectiveSettleAmount,
         date: txDate,
-        account_id: options?.accountId || null,
-        account_name: targetAccountName,
+        account_id: options?.convertToTransaction ? options?.accountId || null : null,
+        account_name: options?.convertToTransaction ? targetAccountName : null,
         notes: options?.paymentNotes?.trim() || null,
+        kind: 'payment',
+        created_at: nowIso,
+      });
+    }
+    if (writtenOffAmount > 0) {
+      paymentRecords.push({
+        id: generateUUID(),
+        amount: writtenOffAmount,
+        date: txDate,
+        account_id: null,
+        account_name: null,
+        notes: cleanWriteOffReason || 'Written off / unrecoverable',
+        kind: 'write_off',
         created_at: nowIso,
       });
     }
@@ -2724,6 +2763,9 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       amount: remainingBalance,
       payment_history: paymentRecords,
       is_resolved: isFullySettled,
+      is_written_off: writtenOffAmount > 0,
+      written_off_amount: writtenOffAmount > 0 ? writtenOffAmount : null,
+      written_off_reason: writtenOffAmount > 0 ? cleanWriteOffReason : null,
       resolved_at: isFullySettled ? nowIso : null,
       resolved_transaction_id: createdTxId,
       updated_at: nowIso,
@@ -2751,10 +2793,20 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       action: 'UPDATE',
       entity_type: 'NOTE',
       entity_id: noteId,
-      summary: isFullySettled
-        ? `Fully settled note: "${target.title}" (Amount: ₹${effectiveSettleAmount})`
-        : `Recorded partial payment of ₹${effectiveSettleAmount} for "${target.title}" (Remaining: ₹${remainingBalance})`,
-      details: { note: updatedNote, options, isFullySettled, effectiveSettleAmount, remainingBalance },
+      summary:
+        writtenOffAmount > 0
+          ? `Closed note as written off: "${target.title}" (Recovered: ₹${effectiveSettleAmount}, Written off: ₹${writtenOffAmount})`
+          : isFullySettled
+            ? `Fully settled note: "${target.title}" (Amount: ₹${effectiveSettleAmount})`
+            : `Recorded partial payment of ₹${effectiveSettleAmount} for "${target.title}" (Remaining: ₹${remainingBalance})`,
+      details: {
+        note: updatedNote,
+        options,
+        isFullySettled,
+        effectiveSettleAmount,
+        remainingBalance,
+        writtenOffAmount,
+      },
       created_at: nowIso,
     });
 
@@ -2771,9 +2823,22 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     if (!target) return { success: false, error: 'Note not found.' };
 
     const nowIso = new Date().toISOString();
+    const wasWrittenOff = isWrittenOffNote(target);
+    const restoredAmount = wasWrittenOff
+      ? Math.max(target.amount || 0, getWrittenOffAmount(target))
+      : target.amount;
+    const cleanedHistory = wasWrittenOff
+      ? (target.payment_history || []).filter((p) => p.kind !== 'write_off')
+      : target.payment_history;
+
     const updatedNote: FinancialNote = {
       ...target,
+      amount: restoredAmount,
+      payment_history: cleanedHistory,
       is_resolved: false,
+      is_written_off: false,
+      written_off_amount: null,
+      written_off_reason: null,
       resolved_at: null,
       resolved_transaction_id: null,
       updated_at: nowIso,

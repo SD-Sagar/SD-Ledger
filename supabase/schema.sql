@@ -78,6 +78,9 @@ CREATE TABLE IF NOT EXISTS public.financial_notes (
     card_color TEXT NOT NULL DEFAULT 'yellow',
     is_pinned BOOLEAN NOT NULL DEFAULT false,
     is_resolved BOOLEAN NOT NULL DEFAULT false,
+    is_written_off BOOLEAN NOT NULL DEFAULT false,
+    written_off_amount NUMERIC(12, 2),
+    written_off_reason TEXT,
     resolved_at TIMESTAMPTZ,
     resolved_transaction_id TEXT,
     linked_transaction_id TEXT,
@@ -92,6 +95,9 @@ ALTER TABLE public.financial_notes ADD COLUMN IF NOT EXISTS payment_history JSON
 ALTER TABLE public.financial_notes ADD COLUMN IF NOT EXISTS phone_number TEXT;
 ALTER TABLE public.financial_notes ADD COLUMN IF NOT EXISTS linked_transaction_id TEXT;
 ALTER TABLE public.financial_notes ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.financial_notes ADD COLUMN IF NOT EXISTS is_written_off BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.financial_notes ADD COLUMN IF NOT EXISTS written_off_amount NUMERIC(12, 2);
+ALTER TABLE public.financial_notes ADD COLUMN IF NOT EXISTS written_off_reason TEXT;
 
 -- ------------------------------------------------------------------------------
 -- INDEXES FOR MAXIMUM QUERY PERFORMANCE & INTEGRITY
@@ -286,6 +292,7 @@ DECLARE
 BEGIN
     DELETE FROM public.financial_notes
     WHERE is_resolved = true
+      AND COALESCE(is_written_off, false) = false
       AND (
         (resolved_at IS NOT NULL AND resolved_at < NOW() - INTERVAL '5 days')
         OR (resolved_at IS NULL AND updated_at < NOW() - INTERVAL '5 days')
