@@ -56,6 +56,7 @@ export function Dashboard({ onOpenAuth, activeTab: propActiveTab, onSelectTab }:
     transactions,
     notes,
     syncStatus,
+    refreshData,
     uploadOfflineToCloud,
     linkedCloudAccount,
     deleteAccount,
@@ -306,11 +307,28 @@ export function Dashboard({ onOpenAuth, activeTab: propActiveTab, onSelectTab }:
 
       {/* CLOUD SYNC CONFIRMATION TOAST */}
       {syncMessage && (
-        <div className="flex items-center justify-between rounded-2xl border border-emerald-300 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 text-xs text-emerald-800 dark:text-emerald-300 shadow-md">
+        <div className={`flex items-center justify-between rounded-2xl border p-3.5 text-xs shadow-md ${
+          syncMessage.startsWith('Cloud refresh failed.')
+            ? 'border-rose-300 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300'
+            : 'border-emerald-300 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+        }`}>
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            {syncMessage.startsWith('Cloud refresh failed.') ? (
+              <AlertTriangle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            )}
             <span className="font-medium">{syncMessage}</span>
           </div>
+          {syncMessage.startsWith('Cloud refresh failed.') && (
+            <button
+              type="button"
+              onClick={() => void refreshData()}
+              className="ml-3 shrink-0 rounded-lg border border-current/20 px-3 py-2 font-semibold hover:bg-black/5 dark:hover:bg-white/5"
+            >
+              Retry
+            </button>
+          )}
           <button
             onClick={clearSyncMessage}
             className="rounded-lg p-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-colors"

@@ -43,6 +43,7 @@ import {
   idbUpdateReconciliationAccountIds,
   idbRemapQueueAccountId,
   idbGetDeletedTransactionIds,
+  idbUnmarkTransactionDeleted,
   idbMarkTransactionDeleted,
   idbGetDeletedNoteIds,
   idbMarkNoteDeleted,
@@ -369,6 +370,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const refreshData = useCallback(async (inputUid?: string) => {
     const uid = inputUid || userId;
     if (!uid) return;
+    let cloudRefreshError: string | null = null;
     try {
       const supabase = getSupabase();
 
@@ -390,26 +392,42 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
             idbGetNotes(uid),
           ]);
 
-          const remoteTxMap = new Map<string, Transaction>();
-          if (txRes.data) {
-            for (const rt of txRes.data as Transaction[]) {
-              if (rt.is_deleted || deletedTxIds.has(rt.id)) {
-                await idbDeleteTransaction(rt.id, uid);
-                await idbDeleteTransaction(rt.id, DEMO_USER_ID);
-              } else {
-                remoteTxMap.set(rt.id, rt);
-              }
-            }
+          const queryError = accRes.error || txRes.error || recRes.error || logRes.error || notesRes.error;
+          if (queryError) {
+            throw new Error(`Cloud refresh failed: ${queryError.message}`);
           }
 
-          // Read current sync queue to find local pending offline transactions
+          // Preserve queued local transaction changes while reconciling the cloud snapshot.
           const currentQueue = await idbGetSyncQueue();
+          const pendingTxDeleteIds = new Set(
+            currentQueue
+              .filter((q) => q.table === 'transactions' && q.action === 'DELETE')
+              .map((q) => (q.payload as { id: string })?.id)
+              .filter(Boolean)
+          );
           const pendingTxUpsertIds = new Set(
             currentQueue
               .filter((q) => q.table === 'transactions' && q.action === 'UPSERT')
               .map((q) => (q.payload as { id: string })?.id)
               .filter(Boolean)
           );
+
+          const remoteTxMap = new Map<string, Transaction>();
+          if (txRes.data) {
+            for (const rt of txRes.data as Transaction[]) {
+              if (rt.is_deleted || pendingTxDeleteIds.has(rt.id)) {
+                await idbDeleteTransaction(rt.id, uid);
+                await idbDeleteTransaction(rt.id, DEMO_USER_ID);
+              } else {
+                if (deletedTxIds.has(rt.id)) {
+                  await idbUnmarkTransactionDeleted(rt.id, uid);
+                  await idbUnmarkTransactionDeleted(rt.id, DEMO_USER_ID);
+                  deletedTxIds.delete(rt.id);
+                }
+                remoteTxMap.set(rt.id, rt);
+              }
+            }
+          }
 
           // ANTI-RESURRECTION: Process local transactions
           for (const lt of localTxs) {
@@ -639,8 +657,15 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           } catch (profileErr) {
             console.warn('Could not sync user profile/contacts in refreshData:', profileErr);
           }
+          setSyncStatus((prev) => ({ ...prev, errorMessage: null }));
+          setSyncMessage((current) => (
+            current?.startsWith('Cloud refresh failed.') ? null : current
+          ));
         } catch (fetchErr) {
+          cloudRefreshError = fetchErr instanceof Error ? fetchErr.message : 'Cloud refresh failed.';
           console.warn('Could not fetch cloud data, falling back to local cache:', fetchErr);
+          setSyncStatus((prev) => ({ ...prev, errorMessage: cloudRefreshError }));
+          setSyncMessage(`Cloud refresh failed. Showing saved device data. ${cloudRefreshError}`);
         }
       }
 
@@ -843,6 +868,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         lastSyncedAt: lastSync || null,
         pendingCount: uid === DEMO_USER_ID ? queue.length : 0,
+        errorMessage: cloudRefreshError,
       }));
       setIsInitialized(true);
     } catch (err) {
