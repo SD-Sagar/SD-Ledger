@@ -16,6 +16,8 @@ import { TransferModal } from '../components/TransferModal';
 import { MobileNavigation } from '../components/MobileNavigation';
 import { Sparkles, RefreshCw, ArrowRight } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
+import { AppLockProvider } from '../context/AppLockContext';
+import { DEMO_USER_ID } from '../lib/constants';
 
 function MainAppContent() {
   const { isLoading: authLoading, user, continueAsDemo } = useAuth();
@@ -228,12 +230,31 @@ function MainAppContent() {
   );
 }
 
+function LockedAppContent() {
+  const { user } = useAuth();
+  const { linkedCloudUserId } = useLedger();
+  const storedLinkedUserId = typeof window !== 'undefined'
+    ? localStorage.getItem('sd_ledger_linked_cloud_uid') || localStorage.getItem('sd_ledger_registered_user_id')
+    : null;
+  const lockUserId = user
+    ? user.id === DEMO_USER_ID
+      ? linkedCloudUserId || storedLinkedUserId || user.id
+      : user.id
+    : null;
+
+  return (
+    <AppLockProvider key={lockUserId || 'signed-out'} userId={lockUserId}>
+      <MainAppContent />
+    </AppLockProvider>
+  );
+}
+
 export default function Home() {
   return (
     <ThemeProvider>
       <AuthProvider>
         <LedgerProvider>
-          <MainAppContent />
+          <LockedAppContent />
         </LedgerProvider>
       </AuthProvider>
     </ThemeProvider>

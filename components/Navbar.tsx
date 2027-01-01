@@ -29,6 +29,7 @@ import { BrandLogo } from './BrandLogo';
 import { NotificationCenter } from './NotificationCenter';
 import { UserSettingsModal } from './UserSettingsModal';
 import { AdminUsersModal } from './AdminUsersModal';
+import { AppLockSettingsModal } from './AppLockSettings';
 
 interface NavbarProps {
   onOpenAuth: (prompt?: string) => void;
@@ -61,6 +62,7 @@ export function Navbar({
   const [clearDataOnSwitch, setClearDataOnSwitch] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showAppLockModal, setShowAppLockModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showUserDropdown, setShowUserDropdown] = useState(false);
   const [isPulling, setIsPulling] = useState(false);
@@ -361,6 +363,17 @@ export function Navbar({
                         <Settings className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                         <span>Settings &amp; UPI Profile</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreMenu(false);
+                          setShowAppLockModal(true);
+                        }}
+                        className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors text-left"
+                      >
+                        <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                        <span>App Lock</span>
+                      </button>
 
                       {/* Admin Control Panel (Mobile Menu - only for deysagar1999@gmail.com) */}
                       {isAdmin && (
@@ -491,6 +504,22 @@ export function Navbar({
                           <span>Settings &amp; UPI Profile</span>
                           <span className="block text-[10px] text-zinc-400 font-normal">
                             Configure UPI for WhatsApp &amp; QR
+                          </span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowUserDropdown(false);
+                          setShowAppLockModal(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors text-left cursor-pointer"
+                      >
+                        <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <div>
+                          <span>App Lock</span>
+                          <span className="block text-[10px] text-zinc-400 font-normal">
+                            PIN, password, or pattern for this device
                           </span>
                         </div>
                       </button>
@@ -736,6 +765,13 @@ export function Navbar({
         isOpen={showSettingsModal}
         onClose={() => setShowSettingsModal(false)}
       />
+
+      {user && (
+        <AppLockSettingsModal
+          isOpen={showAppLockModal}
+          onClose={() => setShowAppLockModal(false)}
+        />
+      )}
 
       {/* Primary Admin Control Panel Modal */}
       <AdminUsersModal

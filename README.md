@@ -25,6 +25,11 @@
 - **Offline-First IndexedDB Engine**: Full offline functionality. Every transaction, note, contact, and balance modification persists locally and queues for automatic cloud synchronization.
 - **Cache-Busted Service Worker**: Automated cache invalidation (`sd-ledger-cache-v5`) ensuring offline capability and instant asset updates.
 
+### 🔐 Account- and Device-Specific App Lock
+- **PIN, Password, or Pattern**: Set, change, or remove protection from User Settings; confirm new credentials and verify the current credential before changes or removal.
+- **Local-Only Protection**: Stores a salted PBKDF2-SHA256 verifier in this browser for the current account. Credentials and app-lock settings are never synced to Supabase; another device or account remains unaffected unless separately configured.
+- **Automatic Locking**: Locks on app load, after 3 minutes of inactivity, when the app loses focus or visibility, on page exit/reload, and through a manual lock action. App navigation within the page does not trigger a lock.
+
 ### 💬 WhatsApp Dues Reminders & 1-Tap Nudges
 - **Instant WhatsApp Deep Links**: 1-click reminders via `wa.me` pre-populated with customized messages.
 - **Smart Note Action Visibility**: WhatsApp and QR buttons are cleanly enabled only for receivable dues (*They Owe Me*) and payment reminders, while smartly excluded from payable notes (*I Owe Them*).
@@ -332,6 +337,8 @@ SD-Ledger/
 │   └── page.tsx                   # Main app container & welcome screen
 ├── components/
 │   ├── AddAccountModal.tsx        # Modal to add additional bank accounts
+│   ├── AppLockCredentialInput.tsx # Accessible PIN, password, and pattern inputs
+│   ├── AppLockSettings.tsx        # Device-local app-lock management UI
 │   ├── AddEditNoteModal.tsx       # Create/edit sticky notes & dues
 │   ├── AddTransactionModal.tsx    # Modal for Expense and Income entry
 │   ├── AuditTrailModal.tsx        # Cloud-synced audit trail history viewer
@@ -342,17 +349,19 @@ SD-Ledger/
 │   ├── EditTransactionModal.tsx   # Edit existing transaction entries
 │   ├── FinancialNotesSection.tsx  # Sticky notes board & dues tracker
 │   ├── MobileNavigation.tsx       # Mobile bottom navigation bar
-│   ├── Navbar.tsx                 # Header with sync status & auth controls
+│   ├── Navbar.tsx                 # Header with sync status, app lock & auth controls
 │   ├── ReconciliationModal.tsx    # Bank statement balance reconciliation
 │   ├── SettleNoteModal.tsx        # 1-click auto-settle note into bank account
 │   ├── SetupWizard.tsx            # Initial two-account setup wizard
 │   ├── SupabaseGuideModal.tsx     # In-app setup & SQL script guide
 │   └── UpiTeaserCard.tsx          # UPI statement auto-sync preview card
 ├── context/
+│   ├── AppLockContext.tsx         # Per-account, per-device lock lifecycle provider
 │   ├── AuthContext.tsx            # Supabase auth & persistent session provider
 │   ├── LedgerContext.tsx          # Global ledger state, notes, & offline queue
 │   └── ThemeContext.tsx           # Light/Dark mode provider with persistence
 ├── lib/
+│   ├── appLock.ts                 # Local credential hashing & settings validation
 │   ├── constants.ts               # Categories, colors, timezone constants
 │   ├── db/
 │   │   ├── indexedDB.ts           # IndexedDB local storage engine (stores accounts, txns, notes)
